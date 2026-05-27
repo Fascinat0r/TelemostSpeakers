@@ -1,0 +1,26 @@
+node_modules/
+dist/
+.wxt/
+*.zip
+.env
+.env.local
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+*.suo
+*.user
+
+# Build artifacts
+*.crx
+*.xpi
+
+# Playwright
+test-results/
+playwright-report/
+
+# pnpm
+.pnpm-store/
