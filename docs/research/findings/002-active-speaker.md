@@ -17,18 +17,21 @@ Confirmed with 2 participants (Никита Кулаков + Диана Курз
 
 ## Key finding: duplicate tiles
 
-Non-self participants have **2 tiles in DOM** simultaneously:
+The participant currently shown in the **large featured/main view** has **2 tiles in DOM**:
 - Small grid tile (top row)
 - Large featured view tile (main area)
 
-Both share the same name text and both receive `rootStroke_*` at the same timestamp.
+All other participants (including self-view) have **1 tile** in DOM.
 
-**Self-view** has only **1 tile** in DOM.
+Confirmed with 3-person session: featured speaker = 2 tiles, non-featured = 1 tile, self = 1 tile.
 
 | Participant type | DOM tiles | Mutations per event | Identifying class |
 |-----------------|-----------|---------------------|-------------------|
 | Self (me)       | 1         | 1 per event         | `selfView_*` on grid item |
-| Other           | 2         | 2 per event (simultaneous) | `itemDevices_*` on grid item |
+| Other — featured | 2        | 2 per event (simultaneous) | `itemDevices_*` on grid item |
+| Other — not featured | 1    | 1 per event         | `itemDevices_*` on grid item |
+
+**Deduplication by name handles all cases correctly** — the `Set` in `getCurrentSpeakers()` skips the duplicate featured tile.
 
 ---
 
