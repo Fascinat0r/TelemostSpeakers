@@ -1,87 +1,98 @@
 # Finding 002: Active Speaker Detection
 
-**Status:** [x] Draft  [ ] Confirmed with 2nd participant  
+**Status:** [x] Draft  [x] Confirmed with 2 participants  
 **Researched:** 2026-05-27  
-**Method:** Playwright MCP MutationObserver — captured live class toggles during speech
+**Method:** Playwright MCP MutationObserver — live class toggles, 2-participant session
 
 ---
 
-## Observation
+## Summary
 
-When a participant speaks, the class `rootStroke_Kb2PJ` is **added** to their participant tile root element (`DIV.root_ypmDo`).  
-When the participant stops speaking, the class is **removed**.
+When a participant speaks, the CSS class `rootStroke_*` is **added** to their `DIV.root_ypmDo` element.  
+When they stop speaking, the class is **removed**.
 
-This toggle was confirmed by MutationObserver watching the live DOM during speech.
+Confirmed with 2 participants (Никита Кулаков + Диана Курзакова) speaking separately.
 
-## CSS class toggle (captured via MutationObserver)
+---
+
+## Key finding: duplicate tiles
+
+Non-self participants have **2 tiles in DOM** simultaneously:
+- Small grid tile (top row)
+- Large featured view tile (main area)
+
+Both share the same name text and both receive `rootStroke_*` at the same timestamp.
+
+**Self-view** has only **1 tile** in DOM.
+
+| Participant type | DOM tiles | Mutations per event | Identifying class |
+|-----------------|-----------|---------------------|-------------------|
+| Self (me)       | 1         | 1 per event         | `selfView_*` on grid item |
+| Other           | 2         | 2 per event (simultaneous) | `itemDevices_*` on grid item |
+
+---
+
+## CSS class toggle (confirmed live)
 
 ```
-Speaking starts:
-  DIV.root_ypmDo  →  DIV.root_ypmDo rootStroke_Kb2PJ
-
-Speaking stops:
-  DIV.root_ypmDo rootStroke_Kb2PJ  →  DIV.root_ypmDo
+Speaking starts:  root_ypmDo  →  root_ypmDo rootStroke_Kb2PJ
+Speaking stops:   root_ypmDo rootStroke_Kb2PJ  →  root_ypmDo
 ```
 
-## Participant tile DOM hierarchy
+Class `rootStroke_Kb2PJ` toggles in real-time.  
+**Hash `Kb2PJ` will change on CSS rebuild** — use prefix match `rootStroke`.
+
+---
+
+## Participant tile DOM structure
 
 ```
-DIV.item_NZ2DW.newGridItem_X3tXt.selfView_ahfAh   ← tile container (grid item)
-  └─ DIV                                           ← relative wrapper
-       └─ VIDEO (data-g_track_*)                   ← video track
-  └─ DIV.root_ypmDo  ← !! ACTIVE SPEAKER ROOT !!
-       └─ DIV.avatarWithNameBlock_AOhPP
-            └─ DIV.AvatarBlock_dvP2b
-            └─ DIV.Avatar_++7Dj
-            └─ DIV.NameWrapper_m54f1.participantName_tl1zI
-                 └─ DIV.Name_87gi-
-                      └─ SPAN.TextName_BOaIg   ← participant name text
-       └─ DIV.container_ipiWm.participantStatuses
+DIV.item_NZ2DW.newGridItem_X3tXt
+  ├─ .selfView_*        ← SELF (me)
+  └─ .itemDevices_*     ← OTHER participant
+
+  └─ DIV.root_ypmDo [+ rootStroke_* when speaking]   ← OBSERVE THIS
+       └─ ... 
+            └─ SPAN[class*="TextName"]  ← participant name
 ```
 
-The `DIV.root_ypmDo` element is the **observer target** for active speaker detection.
+---
 
-## Selector detection
+## Recommended detection algorithm
 
-### Option A: Class prefix match (semi-stable)
+### Snapshot approach (preferred for extension)
 
 ```js
-// Active speaker element: root_ypmDo + rootStroke_* class
-function isParticipantSpeaking(participantRootEl) {
-  return Array.from(participantRootEl.classList)
-    .some(cls => cls.startsWith('rootStroke'));
-}
-```
+function getCurrentSpeakers() {
+  const seen = new Set();
+  const speakers = [];
 
-### Option B: Direct class match (fragile — hash changes on deploy)
-
-```js
-// FRAGILE: hash 'Kb2PJ' may change between Telemost deployments
-function isParticipantSpeaking(participantRootEl) {
-  return participantRootEl.classList.contains('rootStroke_Kb2PJ');
-}
-```
-
-### Option C: MutationObserver watching class attribute
-
-```js
-// Recommended approach for extension
-const observer = new MutationObserver((mutations) => {
-  for (const m of mutations) {
-    if (m.type === 'attributes' && m.attributeName === 'class') {
-      const el = m.target;
-      if (!el.classList.contains('root_ypmDo')) continue;
-      
-      const wasSpeaking = (m.oldValue || '').includes('rootStroke');
-      const isSpeaking  = Array.from(el.classList).some(c => c.startsWith('rootStroke'));
-      
-      if (!wasSpeaking && isSpeaking) {
-        // speaker started
-      } else if (wasSpeaking && !isSpeaking) {
-        // speaker stopped
-      }
-    }
+  for (const el of document.querySelectorAll('[class*="root_y"]')) {
+    // Is this tile currently speaking?
+    if (!Array.from(el.classList).some(c => c.startsWith('rootStroke'))) continue;
+    
+    // Get name
+    const nameEl = el.querySelector('[class*="TextName"]');
+    const name = nameEl?.textContent?.trim();
+    if (!name || seen.has(name)) continue; // deduplicate
+    
+    seen.add(name);
+    speakers.push(name);
   }
+
+  return speakers; // e.g. ["Диана Курзакова"] or ["Никита Кулаков"] or []
+}
+```
+
+This handles duplicate tiles naturally via the `seen` Set.
+
+### MutationObserver trigger (to know WHEN to snapshot)
+
+```js
+const observer = new MutationObserver(() => {
+  // Re-snapshot on any class change — cheap operation
+  const speakers = getCurrentSpeakers();
+  // → update timeline based on speakers list
 });
 
 observer.observe(document.body, {
@@ -92,60 +103,79 @@ observer.observe(document.body, {
 });
 ```
 
-## Speaker name extraction
+**Filter attributeFilter to `['class']` only** — reduces noise significantly.
 
-The participant name lives in `SPAN.TextName_BOaIg` inside the `root_ypmDo` container.
+### Self-view detection
 
 ```js
-function getSpeakerName(participantRootEl) {
-  // TextName_ prefix is stable enough; hash changes on deploy
-  const nameEl = participantRootEl.querySelector('[class*="TextName"]');
-  return nameEl?.textContent?.trim() ?? 'unknown';
+function isSelfViewTile(rootEl) {
+  let parent = rootEl.parentElement;
+  for (let i = 0; i < 5; i++) {
+    if (!parent) break;
+    if (Array.from(parent.classList).some(c => c.startsWith('selfView'))) return true;
+    if (Array.from(parent.classList).some(c => c.startsWith('item_'))) break;
+    parent = parent.parentElement;
+  }
+  return false;
 }
 ```
 
-## Audio track data (alternative signal)
+---
 
-Each participant has `<audio class="goloom_mid_audio">` elements with track metadata:
+## Observed mutation pattern (2-person session)
 
-| Attribute | Values | Meaning |
-|-----------|--------|---------|
-| `data-g_track_id` | UUID | Unique track identifier |
-| `data-g_track_muted` | `"true"` / `"false"` | Whether track is muted |
-| `data-g_track_enabled` | `"true"` / `"false"` | Whether track is enabled |
-| `data-g_track_state` | `"live"` | MediaStreamTrack.readyState |
+Timeline reconstruction from MutationObserver log:
 
-Internal engine name: **Goloom** (visible in class `GoloomParticipantsRenderer`).
+```
+ts=...384739  START ×2  → Диана started (2 tiles fire simultaneously)
+ts=...394821  STOP  ×2  → Диана stopped
+ts=...396305  START ×2  → Диана started again
+ts=...398485  STOP  ×2  → Диана stopped
+... (several more short Диана intervals)
+ts=...423329  START ×1  → Никита started (1 tile = self)
+ts=...434271  STOP  ×1  → Никита stopped
+ts=...435029  START ×1  → Никита started again
+ts=...436708  STOP  ×1
+ts=...436992  START ×1
+ts=...438591  STOP  ×1
+ts=...460669  START ×1  → Никита
+ts=...462269  STOP  ×1
+ts=...462389  START ×1  → (still speaking at snapshot time)
+```
 
-**Note:** Audio track approach may be harder to correlate to a named participant.  
-The CSS class toggle on `root_ypmDo` is the recommended approach.
+The `×1` vs `×2` pattern cleanly distinguishes self from non-self.
 
-## Self-view vs other participants
+---
 
-Self-view tile has additional class `selfView_ahfAh` on the `item_NZ2DW` container.  
-Other participants will NOT have `selfView_ahfAh` — can be used to distinguish self from others.
+## Edge cases — confirmed
 
-## Edge cases (still need testing with 2nd participant)
+- [x] Self-view has 1 tile; others have 2 → handled by deduplication on name
+- [x] Speaker detection works for non-self participants
+- [x] Class toggles fast (~1s resolution, multiple times per sentence)
 
-- [ ] Speaker change: does old `rootStroke_*` class disappear before new one appears, or is there overlap?
-- [ ] Simultaneous speech: can two participants have `rootStroke_*` at the same time?
-- [ ] Participant without camera: does `root_ypmDo` still exist in the tile?
-- [ ] Participant not visible in main grid (scrolled/minimized): is their tile still in DOM?
-- [ ] Participant rename: does `TextName_*` content update live?
+## Edge cases — still pending
 
-## Risk of breakage
+- [ ] Simultaneous speech (two people at once) — does getCurrentSpeakers() return 2?
+- [ ] Participant without camera — does `root_ypmDo` still appear?
+- [ ] Participant not visible in main grid (3+ people) — is tile still in DOM?
+- [ ] Participant with same display name as another
+- [ ] Participant renames mid-meeting
+- [ ] 3+ participants
 
-- `rootStroke_Kb2PJ` — hash `Kb2PJ` WILL change when Telemost CSS is rebuilt.
-- Mitigation: use `classList.some(c => c.startsWith('rootStroke'))` instead of exact match.
-- `root_ypmDo` — same risk; use `[class*="root_y"]` or combine with DOM structure.
-- `TextName_BOaIg` — same risk; use `[class*="TextName"]`.
-- `selfView_ahfAh` — hash risk; use `[class*="selfView"]`.
+---
 
 ## Stability assessment
 
-| Signal | Stability |
-|--------|-----------|
-| `rootStroke_*` class toggle | MEDIUM — hash may change, prefix stable |
-| `data-testid` on toolbar buttons | HIGH |
-| `goloom_mid_audio` class | MEDIUM — internal engine class |
-| `data-g_track_*` attributes | MEDIUM — internal attributes |
+| Signal | Stability | Notes |
+|--------|-----------|-------|
+| `rootStroke_*` prefix toggle | MEDIUM | Prefix is semantic, hash changes on deploy |
+| `root_y*` class prefix | MEDIUM | Same risk |
+| `TextName*` class prefix | MEDIUM | Same risk |
+| `selfView*` / `itemDevices*` prefix | MEDIUM | Same risk |
+| Name deduplication via Set | HIGH | Breaks only if two participants share exact display name |
+
+---
+
+## Known limitation
+
+If two participants share the exact same display name, the snapshot deduplication will only record one of them. This is a known limitation for MVP — acceptable per VISION.md §9 ("честно описывать возможности").
