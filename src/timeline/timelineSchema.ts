@@ -1,4 +1,4 @@
-import { TimelineSession } from './TimelineSession';
+import { TimelineSession, SessionStatus } from './TimelineSession';
 
 export interface TimelineExport {
   schemaVersion: '1.0';
@@ -6,7 +6,7 @@ export interface TimelineExport {
   meetingUrl: string;
   startedAt: number | null;
   stoppedAt: number | null;
-  status: string;
+  status: SessionStatus;
   intervals: Array<{ speaker: string; startMs: number; endMs: number | null }>;
   exportedAt: number;
 }

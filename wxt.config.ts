@@ -2,6 +2,7 @@ import { defineConfig } from 'wxt';
 
 export default defineConfig({
   srcDir: 'src',
+  // entrypointsDir is relative to srcDir, so '../entrypoints' resolves to ./entrypoints/ at project root
   entrypointsDir: '../entrypoints',
   modules: ['@wxt-dev/module-react'],
   manifest: {

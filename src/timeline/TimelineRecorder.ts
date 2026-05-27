@@ -10,8 +10,8 @@ export class TimelineRecorder {
 
   startRecording(): void {}
   stopRecording(): void {}
-  onSpeakerStart(name: string): void {}
-  onSpeakerStop(name: string): void {}
+  onSpeakerStart(name: string, timestamp?: number): void {}
+  onSpeakerStop(name: string, timestamp?: number): void {}
   getOpenIntervals(): SpeakerInterval[] { return []; }
   getSession(): TimelineSession { return this.session; }
 }
