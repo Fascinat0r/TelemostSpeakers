@@ -24,3 +24,15 @@ playwright-report/
 
 # pnpm
 .pnpm-store/
+
+# WXT build output
+.output/
+
+# Playwright MCP
+.playwright-mcp/
+
+# CodeGraph index
+.codegraph/
+
+# Cursor IDE
+.cursor/

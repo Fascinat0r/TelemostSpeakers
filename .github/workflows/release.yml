@@ -1,0 +1,62 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+jobs:
+  release:
+    name: Build and package release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Typecheck
+        run: make typecheck
+
+      - name: Run tests
+        run: make test
+
+      - name: Build Chrome
+        run: make build-chrome
+
+      - name: Build Firefox
+        run: make build-firefox
+
+      - name: Create Chrome zip
+        run: make zip-chrome
+
+      - name: Create Firefox zip
+        run: make zip-firefox
+
+      - name: Upload Chrome zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: chrome-zip-${{ github.ref_name }}
+          path: .output/*.zip
+
+      - name: Upload Firefox zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: firefox-zip-${{ github.ref_name }}
+          path: .output/*.zip
+
+      - name: Create draft GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: .output/*.zip
