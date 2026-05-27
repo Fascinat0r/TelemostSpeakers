@@ -1,3 +1,6 @@
+import { isOfficialRecordingActive } from './detectOfficialRecording';
+import { getCurrentSpeakers } from './detectActiveSpeaker';
+
 export interface DomSnapshot {
   isRecording: boolean;
   activeSpeakers: string[];
@@ -5,5 +8,9 @@ export interface DomSnapshot {
 }
 
 export function takeDomSnapshot(document: Document): DomSnapshot {
-  return { isRecording: false, activeSpeakers: [], timestamp: Date.now() };
+  return {
+    isRecording: isOfficialRecordingActive(document),
+    activeSpeakers: getCurrentSpeakers(document),
+    timestamp: Date.now(),
+  };
 }
