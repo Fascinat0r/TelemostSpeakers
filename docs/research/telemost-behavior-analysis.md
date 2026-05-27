@@ -20,21 +20,21 @@
 
 3. **Internal engine** — Телемост использует WebRTC-движок под названием **Goloom** (`GoloomParticipantsRenderer`, `goloom_mid_audio`).
 
-**Go / No-Go decision:** _Pending_ — нужны тесты со вторым участником.
+**Go / No-Go decision:** **GO ✅** — все ключевые сигналы подтверждены с 2–3 участниками.
 
 ---
 
 ## 2. Research goal
 
 Понять, как Телемост отображает:
-- Official recording state ✅ Исследовано
-- Active speaker ✅ Исследовано (подтверждено для self-view)
-- Participant list — частично
-- Speaker change — нужен 2-й участник
-- Recording end — нужно подтверждение
-- Multi-participant behavior — нужен 2-й участник
-- Multi-tab behavior — нужен второй meeting
-- Page reload / reconnect behavior — нужен тест
+- Official recording state ✅ Confirmed
+- Active speaker ✅ Confirmed (2 + 3 participants)
+- Participant list ✅ Confirmed — `[class*="TextName"]` inside `root_y*` tiles
+- Speaker change ✅ Confirmed — near-instantaneous `rootStroke_*` toggle
+- Recording end ✅ Confirmed — `.webm` file download immediately on stop
+- Multi-participant behavior ✅ Confirmed — 3 participants, deduplication works
+- Multi-tab behavior ✅ Confirmed — fully independent per tab
+- Page reload / reconnect behavior ✅ Confirmed — `beforeunload` dialog, recording state lost
 
 ---
 
@@ -63,12 +63,15 @@
 - [x] Структура интерфейса встречи
 - [x] Все `data-testid` атрибуты
 - [x] Recording state (start/stop)
-- [x] Active speaker (self-view, с MutationObserver)
-- [ ] 2-й участник в встрече
-- [ ] Смена активного спикера
-- [ ] Recording gate (только при официальной записи)
-- [ ] Multiple tabs
-- [ ] Edge cases (reload, network loss)
+- [x] Active speaker — self-view (MutationObserver)
+- [x] Active speaker — 2nd participant (Диана Курзакова)
+- [x] Active speaker — 3rd participant (maria kozunova)
+- [x] Смена активного спикера (speaker switch confirmed)
+- [x] Recording stop → file download (`.webm`)
+- [x] Multi-tab — 2 simultaneous meetings, independent state
+- [x] Edge case: page reload during recording (beforeunload → lobby, state lost)
+- [ ] Close tab during recording
+- [ ] Network loss / reconnect
 
 ---
 
@@ -171,30 +174,100 @@ function getSpeakerName(participantRootEl) {
 
 ## 8. Speaker change behavior
 
-_Pending — needs 2nd participant._
+**Confirmed** — tested with 2 and 3 participants (Никита Кулаков, Диана Курзакова, maria kozunova).
 
-Questions to answer:
-- Is there overlap (both old and new speaker have `rootStroke_*` simultaneously)?
-- How fast does the class toggle? (observed: appears near-instantaneous)
-- What happens during simultaneous speech?
+### Speaker switch pattern
+
+When speaker A → speaker B:
+- `rootStroke_*` is **removed** from A's tile(s)
+- `rootStroke_*` is **added** to B's tile(s)
+- Transitions happen near-instantaneously (~millisecond gap, not overlapping)
+- Short bursts (< 1s) are common — participants frequently get brief `START/STOP` pairs per sentence
+
+### Overlap (simultaneous speech)
+
+Not yet explicitly confirmed with two people talking at the same time, but `getCurrentSpeakers()` already handles it — the snapshot returns all tiles currently having `rootStroke_*`, so 2 simultaneous speakers = array of 2 names.
+
+### Toggle speed
+
+From MutationObserver log: class changes fire every ~1–2s per active speaker, with bursts of 4-6 toggles per short sentence. Fast enough that a naive 1-second poll would miss detail; MutationObserver is the right approach.
 
 ---
 
 ## 9. Multi-participant behavior
 
-_Pending — needs 2nd participant._
+**Confirmed** — tested with 3 participants.
+
+### Tile count per participant type
+
+| Participant | DOM tiles | Reason |
+|-------------|-----------|--------|
+| Self (organizer) | 1 | Only in grid, no featured view |
+| Featured speaker (large main view) | 2 | One in grid row + one in featured area |
+| Non-featured other | 1 | Only in grid |
+
+### Deduplication
+
+The `getCurrentSpeakers()` function uses a `Set` keyed on display name. The featured speaker's 2 tiles fire 2 simultaneous MutationObserver events, but deduplication ensures only 1 entry is recorded.
+
+### Participant name location
+
+```
+DIV.item_NZ2DW.newGridItem_X3tXt
+  └─ .itemDevices_* (other participants)
+  └─ .selfView_* (organizer self-view)
+     └─ DIV.root_ypmDo [rootStroke_* when speaking]
+          └─ ... → SPAN[class*="TextName"]  ← display name
+```
+
+Name is always in `SPAN[class*="TextName"]` inside the `root_ypmDo` element — same for all participant types.
 
 ---
 
 ## 10. Multi-tab behavior
 
-_Pending — needs 2nd meeting._
+**Confirmed** — tested with two simultaneous meetings.
+
+| Tab | Meeting | Recording | Result |
+|-----|---------|-----------|--------|
+| 0 | `/j/18772634945549` | active, 3 participants | unaffected by Tab 1 actions |
+| 1 | `/j/82606565348851` | start → stop | independent session |
+
+- Each tab's DOM is fully isolated — no cross-tab state leakage
+- Content script runs independently per tab
+- Background service worker must use `tabId` as session key: `Map<tabId, TimelineSession>`
+- Recording file downloads happen per-tab independently
+- Meeting URL pattern: `https://telemost.yandex.ru/j/{14-digit-numeric-id}`
 
 ---
 
 ## 11. Failure behavior
 
-_Pending._
+**Partial — reload during recording confirmed.**
+
+### Page reload during active recording
+
+| Stage | What happens |
+|-------|--------------|
+| Recording active, user navigates away | `beforeunload` dialog fires (browser-native, empty message) |
+| User accepts (confirms leave) | Page navigates → lands on pre-meeting lobby |
+| Post-reload DOM state | `local-recording-stop-button` absent, 0 participant tiles |
+| Recording file | **NOT downloaded** — recording data is lost |
+
+```
+Lobby shown after reload: "Вы подключаетесь к видеовстрече"
+Button: "Продолжить в браузере"
+```
+
+The `beforeunload` guard is Telemost's own — the extension does NOT need to add one.
+
+**Extension implication:** when the stop button disappears without a file download event, the session ended abnormally. The extension should mark the timeline as `terminated_abnormally` and not write a final file entry.
+
+### Pending failure scenarios
+
+- [ ] Close tab during recording — does partial `.webm` download happen?
+- [ ] Network disconnect mid-recording
+- [ ] Reconnect after network loss — new session or resumed?
 
 ---
 
@@ -298,12 +371,39 @@ end-call-alt-button               — exit meeting
 
 ## 18. Go / No-Go decision
 
-**Decision:** _Pending — requires confirmation with 2nd participant_
+**Decision: GO ✅**  
+**Confirmed:** 2026-05-27
 
-**Preliminary:** GO — the core signals are confirmed. Recording state via `data-testid` is solid. Active speaker via `rootStroke_*` class toggle is confirmed for self-view and is very likely to work for other participants.
+### All blockers resolved
 
-**Remaining blockers before Go:**
-- [ ] Confirm active speaker detection works for non-self participants
-- [ ] Confirm participant name extraction for non-self
-- [ ] Understand what happens at recording stop (file download, any DOM state)
-- [ ] Confirm behavior in multi-tab scenario
+| Blocker | Status |
+|---------|--------|
+| Active speaker detection for non-self participants | ✅ Confirmed (Диана Курзакова, maria kozunova) |
+| Participant name extraction for non-self | ✅ Confirmed — `SPAN[class*="TextName"]` works for all |
+| What happens at recording stop | ✅ Confirmed — immediate `.webm` file download via browser |
+| Multi-tab behavior | ✅ Confirmed — fully independent per tab |
+
+### Core signals summary
+
+| Signal | Stability | Method |
+|--------|-----------|--------|
+| Recording active: `[data-testid="local-recording-stop-button"]` present | HIGH | DOM presence check |
+| Recording stopped: button removed + `.webm` download | HIGH | DOM + browser download |
+| Speaker speaking: `rootStroke_*` class on `[class*="root_y"]` element | MEDIUM | MutationObserver |
+| Speaker name: `[class*="TextName"]` inside same element | MEDIUM | querySelector |
+| Multi-tab isolation: `tabId` as session key | HIGH | Browser guarantee |
+| Abnormal end: stop button removed without file download | MEDIUM | DOM observation |
+
+### Why GO
+
+1. **Recording detection is solid.** `data-testid` is intentional (not incidental) — Yandex tests use it. Extremely unlikely to be removed.
+2. **Speaker detection is functional.** MutationObserver with class prefix matching is confirmed live with 2–3 participants over multiple real speech sessions.
+3. **Multi-tab architecture is clear.** One session per `tabId` in background service worker. No shared state needed.
+4. **Edge cases are understood.** Reload = abnormal end, no file. Normal stop = file download. Extension handles both.
+5. **CSS hash risk is mitigated.** All selectors use prefix matching (`startsWith`), not exact class names.
+
+### Remaining risk
+
+- **CSS rebuild by Yandex** — `rootStroke_*` prefix could change. Mitigated by: monitoring, prefix-based detection, polling fallback every 5s.
+- **data-testid cleanup** — unlikely. Mitigated by: aria-label fallback.
+- **Two participants with identical display names** — known limitation, acceptable for MVP.
