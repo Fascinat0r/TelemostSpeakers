@@ -19,7 +19,7 @@ export default defineConfig({
   manifest: ({ browser }) => ({
     name: 'Telemost Speakers',
     description: 'Local speaker timeline companion for Yandex Telemost recordings',
-    version: '0.1.0',
+    version: '0.1.1',
     permissions: ['storage', 'tabs', 'downloads'],
     host_permissions: ['https://telemost.yandex.ru/*'],
     icons: {

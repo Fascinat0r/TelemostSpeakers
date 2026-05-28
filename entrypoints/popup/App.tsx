@@ -335,7 +335,7 @@ export default function App() {
             borderRadius: 4,
             padding: '1px 5px',
           }}>
-            v0.1.0
+            v0.1.1
           </span>
         </div>
 

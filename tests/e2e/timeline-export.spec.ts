@@ -234,3 +234,58 @@ test.describe('Timeline export — second recording fresh session', () => {
     }
   });
 });
+
+// ── Test 5: downloaded filename matches Telemost's convention ─────────────────
+test.describe('Timeline export — filename format', () => {
+  let context: BrowserContext;
+  let server: FixtureServer;
+
+  test.beforeAll(async () => {
+    [{ context }, server] = await Promise.all([launchExtension(), startFixtureServer()]);
+  });
+
+  test.afterAll(async () => {
+    await Promise.all([context.close(), server.close()]);
+  });
+
+  test('filename matches "Запись встречи DD.MM.YYYY HH-MM-SS - спикеры.json"', async () => {
+    const page = await context.newPage();
+    try {
+      await page.goto(`${server.baseUrl}/j/recording-on`);
+
+      // Wait for recording to start and draft to appear
+      await page.waitForFunction(
+        () => Object.keys(localStorage).some(k => k.startsWith('telemost_draft_')),
+        { timeout: 20000, polling: 500 }
+      );
+
+      // Set up download listener BEFORE triggering stop
+      const downloadPromise = page.waitForEvent('download', { timeout: 10000 });
+
+      // Simulate recording stop by removing the stop button
+      await page.evaluate(() => {
+        document.querySelector('[data-testid="local-recording-stop-button"]')?.remove();
+      });
+
+      const download = await downloadPromise;
+      const filename = download.suggestedFilename();
+
+      // Must match Telemost's own format with "спикеры" suffix
+      // Pattern: "Запись встречи DD.MM.YYYY HH-MM-SS - спикеры.json"
+      expect(filename, `Got: "${filename}"`).toMatch(
+        /^Запись встречи \d{2}\.\d{2}\.\d{4} \d{2}-\d{2}-\d{2} - спикеры\.json$/
+      );
+
+      // Verify it's a valid JSON inside
+      const path = await download.path();
+      if (path) {
+        const { readFileSync } = await import('fs');
+        const content = JSON.parse(readFileSync(path, 'utf8'));
+        expect(content.status).toBe('stopped');
+        expect(typeof content.startedAt).toBe('number');
+      }
+    } finally {
+      await page.close();
+    }
+  });
+});
