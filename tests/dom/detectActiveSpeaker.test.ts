@@ -24,7 +24,7 @@ describe('getCurrentSpeakers', () => {
     const doc = loadFixture('active-speaker-one.html');
     const speakers = getCurrentSpeakers(doc);
     expect(speakers).toHaveLength(1);
-    expect(speakers[0]).toBe('Диана Курзакова');
+    expect(speakers[0]).toBe('Петр Петров');
   });
 
   it('returns correct speaker after switch (recording-off has no speakers)', () => {
@@ -36,23 +36,23 @@ describe('getCurrentSpeakers', () => {
     const doc = loadFixture('active-speaker-switch.html');
     const speakers = getCurrentSpeakers(doc);
     expect(speakers).toHaveLength(1);
-    expect(speakers[0]).toBe('Никита Кулаков');
+    expect(speakers[0]).toBe('Иван Иванов');
   });
 
   it('returns two speakers when both speak simultaneously', () => {
     const doc = loadFixture('active-speaker-two-simultaneous.html');
     const speakers = getCurrentSpeakers(doc);
     expect(speakers).toHaveLength(2);
-    expect(speakers).toContain('Диана Курзакова');
-    expect(speakers).toContain('Никита Кулаков');
+    expect(speakers).toContain('Петр Петров');
+    expect(speakers).toContain('Иван Иванов');
   });
 
   it('deduplicates featured-speaker tile (same name appears twice in DOM)', () => {
     const doc = loadFixture('featured-speaker-duplicate-tile.html');
     const speakers = getCurrentSpeakers(doc);
-    // Диана has 2 tiles but should only appear once
+    // Петр has 2 tiles but should only appear once
     expect(speakers).toHaveLength(1);
-    expect(speakers[0]).toBe('Диана Курзакова');
+    expect(speakers[0]).toBe('Петр Петров');
   });
 });
 
@@ -61,7 +61,7 @@ describe('takeDomSnapshot', () => {
     const doc = loadFixture('active-speaker-one.html');
     const snap = takeDomSnapshot(doc);
     expect(snap.isRecording).toBe(true);
-    expect(snap.activeSpeakers).toContain('Диана Курзакова');
+    expect(snap.activeSpeakers).toContain('Петр Петров');
     expect(typeof snap.timestamp).toBe('number');
   });
 
