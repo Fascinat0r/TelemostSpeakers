@@ -77,16 +77,25 @@ export default defineContentScript({
     function exportSession(rec: TimelineRecorder): void {
       const exported = sessionToExport(rec.getSession());
       const json = exportToJson(exported);
-      const filename = buildFilename(rec.getSession().sessionId);
+      const filename = buildFilename(rec.getSession().startedAt ?? Date.now());
       downloadJsonFile(filename, json);
       debugLog('content', 'Timeline exported', { filename, events: exported.intervals.length });
       // Reset so a second recording on the same page can start fresh
       rec.resetSession(createTimelineSession(realTabId, location.href));
     }
 
-    function buildFilename(sessionId: string): string {
-      const now = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      return `${TIMELINE_FILE_PREFIX}-${now}-${sessionId}.json`;
+    // Mirrors Telemost's own filename convention:
+    // "Запись встречи DD.MM.YYYY HH-MM-SS - запись.webm"
+    // → "Запись встречи DD.MM.YYYY HH-MM-SS - спикеры.json"
+    function buildFilename(startedAt: number): string {
+      const d = new Date(startedAt);
+      const dd  = String(d.getDate()).padStart(2, '0');
+      const mm  = String(d.getMonth() + 1).padStart(2, '0');
+      const yyyy = d.getFullYear();
+      const hh  = String(d.getHours()).padStart(2, '0');
+      const min = String(d.getMinutes()).padStart(2, '0');
+      const ss  = String(d.getSeconds()).padStart(2, '0');
+      return `Запись встречи ${dd}.${mm}.${yyyy} ${hh}-${min}-${ss} - спикеры.json`;
     }
 
     recordingWatcher.start(1000, (state) => {
