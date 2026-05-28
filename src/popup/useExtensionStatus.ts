@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import type { ActiveTabSession } from '../browser/runtimeMessages';
+import { useTabSessions } from './useTabSessions';
 
 export interface ExtensionStatus {
   enabled: boolean;
@@ -8,11 +10,24 @@ export interface ExtensionStatus {
 }
 
 export function useExtensionStatus(): ExtensionStatus {
-  const [status] = useState<ExtensionStatus>({
+  const [currentTabId, setCurrentTabId] = useState<number | null>(null);
+  const sessions = useTabSessions();
+
+  useEffect(() => {
+    browser.tabs
+      .query({ active: true, currentWindow: true })
+      .then((tabs) => setCurrentTabId(tabs[0]?.id ?? null))
+      .catch(() => {});
+  }, []);
+
+  const current = currentTabId != null
+    ? sessions.find((s) => s.tabId === currentTabId)
+    : null;
+
+  return {
     enabled: true,
-    onTelemostPage: false,
-    isRecording: false,
-    eventsCount: 0,
-  });
-  return status;
+    onTelemostPage: current != null,
+    isRecording: current?.isRecording ?? false,
+    eventsCount: current?.eventsCount ?? 0,
+  };
 }

@@ -71,6 +71,13 @@ export class TimelineRecorder {
     return this.session;
   }
 
+  // Swaps in a fresh session so the recorder is ready for a new recording
+  // after a previous one has already stopped.
+  resetSession(newSession: TimelineSession): void {
+    this.session = newSession;
+    this.openSpeakers.clear();
+  }
+
   markPartial(reason: 'tab_closed' | 'page_unloaded' | 'recording_state_lost' | 'manual_export'): void {
     void reason; // stored for potential future use / logging
     const ts = Date.now();

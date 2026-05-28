@@ -5,18 +5,49 @@ import { createTimelineSession } from '../src/timeline/TimelineSession';
 import { sessionToExport } from '../src/timeline/timelineSchema';
 import { exportToJson } from '../src/timeline/exportTimelineJson';
 import { downloadJsonFile } from '../src/browser/downloadFile';
+import { getCurrentTabId } from '../src/browser/tabIdentity';
+import { sendToBackground } from '../src/browser/runtimeMessages';
+import type { SessionHeartbeatPayload } from '../src/browser/runtimeMessages';
+import { RecoveryManager } from '../src/resilience/recoveryManager';
+import { saveCrashDraft } from '../src/resilience/crashDraft';
 import { HEARTBEAT_INTERVAL_MS, SPEAKER_DEBOUNCE_MS, TIMELINE_FILE_PREFIX } from '../src/app/constants';
 import { debugLog } from '../src/diagnostics/debugLog';
 
 export default defineContentScript({
-  matches: ['https://telemost.yandex.ru/j/*'],
-  main() {
-    const tabId = Date.now(); // approximation — real tabId from background in Phase 5
-    const session = createTimelineSession(tabId, location.href);
+  matches: [
+    'https://telemost.yandex.ru/j/*',
+    ...(import.meta.env.VITE_E2E_TEST === 'true' ? ['http://localhost:*/j/*'] : []),
+  ],
+  async main() {
+    // Get real tabId from background; fall back to timestamp approximation
+    const realTabId = (await getCurrentTabId()) ?? Date.now();
+    const session = createTimelineSession(realTabId, location.href);
     const recorder = new TimelineRecorder(session);
+
+    // Export any drafts left by previous crashed/closed sessions
+    const recoveryManager = new RecoveryManager();
+    await recoveryManager.checkForOrphanedDrafts(session.sessionId);
+
     const recordingWatcher = new RecordingWatcher();
     const speakerWatcher = new SpeakerWatcher();
     let heartbeatId: ReturnType<typeof setInterval> | null = null;
+
+    function buildHeartbeatPayload(): SessionHeartbeatPayload {
+      const s = recorder.getSession();
+      return {
+        sessionId: s.sessionId,
+        meetingUrl: location.href,
+        isRecording: s.status === 'recording',
+        eventsCount: s.intervals.length,
+        startedAt: s.startedAt,
+      };
+    }
+
+    function sendHeartbeat(): void {
+      saveCrashDraft(recorder.getSession());
+      sendToBackground({ type: 'SESSION_HEARTBEAT', payload: buildHeartbeatPayload() })
+        .catch(() => {});
+    }
 
     function startSessionRecording(): void {
       debugLog('content', 'Recording started');
@@ -26,9 +57,9 @@ export default defineContentScript({
         (name) => recorder.onSpeakerStart(name),
         (name) => recorder.onSpeakerStop(name)
       );
-      heartbeatId = setInterval(() => {
-        saveDraft(recorder);
-      }, HEARTBEAT_INTERVAL_MS);
+      heartbeatId = setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS);
+      sendToBackground({ type: 'RECORDING_STARTED', payload: buildHeartbeatPayload() })
+        .catch(() => {});
     }
 
     function stopSessionRecording(): void {
@@ -39,6 +70,7 @@ export default defineContentScript({
         heartbeatId = null;
       }
       recorder.stopRecording();
+      sendToBackground({ type: 'RECORDING_STOPPED' }).catch(() => {});
       exportSession(recorder);
     }
 
@@ -48,16 +80,8 @@ export default defineContentScript({
       const filename = buildFilename(rec.getSession().sessionId);
       downloadJsonFile(filename, json);
       debugLog('content', 'Timeline exported', { filename, events: exported.intervals.length });
-    }
-
-    function saveDraft(rec: TimelineRecorder): void {
-      const exported = sessionToExport(rec.getSession());
-      const key = `telemost_draft_${rec.getSession().sessionId}`;
-      try {
-        localStorage.setItem(key, exportToJson(exported));
-      } catch {
-        // Storage full or unavailable — ignore
-      }
+      // Reset so a second recording on the same page can start fresh
+      rec.resetSession(createTimelineSession(realTabId, location.href));
     }
 
     function buildFilename(sessionId: string): string {
@@ -65,7 +89,6 @@ export default defineContentScript({
       return `${TIMELINE_FILE_PREFIX}-${now}-${sessionId}.json`;
     }
 
-    // Watch for recording state changes
     recordingWatcher.start(1000, (state) => {
       if (state === 'active') {
         startSessionRecording();
@@ -74,14 +97,13 @@ export default defineContentScript({
       }
     });
 
-    // Handle page unload during recording
     window.addEventListener('beforeunload', () => {
       if (recorder.getSession().status === 'recording') {
         recorder.markPartial('page_unloaded');
-        saveDraft(recorder);
+        saveCrashDraft(recorder.getSession());
       }
     });
 
-    debugLog('content', 'TelemostSpeakers loaded', { url: location.href });
+    debugLog('content', 'TelemostSpeakers loaded', { url: location.href, tabId: realTabId });
   },
 });
